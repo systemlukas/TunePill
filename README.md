@@ -18,7 +18,7 @@ A small now-playing pill for the top of your Windows screen. It shows the cover,
 
 ## Install
 
-Needs 64-bit Windows 10 (version 2004 or newer) or Windows 11. Run `TunePill-Setup.exe`; it installs for the current user and needs no administrator rights. The installer is not code-signed, so Windows may warn about an unknown publisher.
+Needs 64-bit Windows 10 (version 2004 or newer) or Windows 11. Download [TunePill-Setup.exe](https://github.com/systemlukas/TunePill/releases/latest/download/TunePill-Setup.exe) and run it; it installs for the current user and needs no administrator rights. The installer is not code-signed, so Windows may warn about an unknown publisher.
 
 ## Use
 
