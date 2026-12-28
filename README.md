@@ -10,12 +10,12 @@ A small now-playing pill for the top of your Windows screen. It shows the cover,
 
 ## Features
 
-- Works with any player that shows up in Windows' media controls; other apps can show their name and icon while they make sound
+- Works with any player that shows up in Windows' media controls
+- [Choose which apps may appear](#choose-apps), with a switch for each one
 - Visualizer driven by the actual sound output, coloured to match the cover
 - Synced lyrics, seeking, and gliding text for long titles
 - Scroll over the pill to change the volume
-- Pick which apps may appear: **Choose apps…** in the right-click menu lists everything that makes sound, with a switch for each
-- Hides in fullscreen apps and slides away after 30 seconds of pause (or right away, if you turn on **Hide right after pausing**)
+- Hides in fullscreen apps and slides away after 30 seconds of pause, or after 2 seconds with **Hide right after pausing**
 
 ## Install
 
@@ -28,13 +28,24 @@ Needs 64-bit Windows 10 (version 2004 or newer) or Windows 11. Download [TunePil
 | Click | Open or close the card |
 | Scroll | Volume |
 | Drag sideways | Move it (snaps to the middle) |
-| Right-click | Settings and quit |
+| Right-click | Choose apps, settings and quit |
 | Touch the top screen edge | Bring it back while paused |
+
+### Choose apps
+
+<img src="docs/apps.png" alt="App picker with a switch for each app" width="404">
+
+Right-click the pill or the tray icon and pick **Choose apps…**. Every app that makes sound is listed, and each switch takes effect right away.
+
+- **Music and video apps** are on by default. Turn off **Show new players automatically** if you would rather switch on each new one yourself.
+- **Apps without song info**, such as games or chat apps, are off by default. Switched on, they show their name and icon while they make sound.
+- **App missing?** Start it and play something. Apps you have switched on or off stay listed while they are closed.
 
 ## Privacy
 
 - **Lyrics:** for every song, its title, artist, album and length are sent to [LRCLIB](https://lrclib.net). Turn off **Lyrics** in the right-click menu to stop this. TunePill makes no other network requests.
 - **Sound:** the visualizer reads the sound your PC plays, never the microphone. Nothing is recorded or stored.
+- **Apps:** the picker checks which apps have sound output. This stays on your PC; only the apps you switch on or off are saved.
 - **Settings** are kept in `%AppData%\TunePill`.
 
 ## Build
