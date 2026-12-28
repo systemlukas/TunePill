@@ -169,6 +169,9 @@ static class Program
                 var lines = await LyricsService.FindAsync(live.Title, live.Artist, live.Album, (int)Math.Round(live.Duration.TotalSeconds), default);
                 var known = await LyricsService.FindAsync("Bohemian Rhapsody - Remastered 2011", "Queen; Someone Else", "", 355, default);
                 report += $"known song: lines={known.Count} ordered={System.Linq.Enumerable.SequenceEqual(known, System.Linq.Enumerable.OrderBy(known, l => l.At))} last={(known.Count > 0 ? known[^1].At : null)}\n";
+                var shorter = await LyricsService.FindAsync("Engel", "Ufo361", "", 287, default); // listed as 292 s
+                var other = await LyricsService.FindAsync("Engel", "Ufo361", "", 200, default);
+                report += $"length differs by 5 s: lines={shorter.Count}, by 92 s: lines={other.Count}\n";
                 report += $"lyrics lines={lines.Count} first={(lines.Count > 0 ? lines[0].At : null)} last={(lines.Count > 0 ? lines[^1].At : null)}\n";
             }
             catch (Exception e) { report += "lyrics: " + e.Message + "\n"; }

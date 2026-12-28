@@ -75,16 +75,24 @@ sealed class LyricsService
                 if (lines.Count > 0) return lines;
             }
         }
-        // Drop "(feat. …)" and "- Remastered 2011", keep only the first artist, and accept the same length.
+        // Drop "(feat. …)" and "- Remastered 2011", keep only the first artist, and accept nearly the same length:
+        // releases of one song often differ by a few seconds at the end.
         string plain = Regex.Replace(title, @"\s*[\(\[](feat|ft|with|prod)\b.*?[\)\]]|\s+-\s+.*(remaster|version|edit|mono|stereo).*$", "", RegexOptions.IgnoreCase).Trim();
         string first = Regex.Split(artist, @"\s*[,;]\s*|\s+(?:feat\.?|ft\.?)\s+", RegexOptions.IgnoreCase)[0];
         using var search = await Http.GetAsync($"search?track_name={E(plain)}&artist_name={E(first)}", cancel);
         if (!search.IsSuccessStatusCode) return None;
         using var results = JsonDocument.Parse(await search.Content.ReadAsStringAsync(cancel));
         return results.RootElement.EnumerateArray()
-            .Select(r => (Off: Math.Abs(r.GetProperty("duration").ValueKind == JsonValueKind.Number ? r.GetProperty("duration").GetDouble() - seconds : 999), Lines: Synced(r)))
-            .Where(r => r.Off <= 3 && r.Lines.Count > 0)
+            .Select(r => (Off: Math.Abs(r.GetProperty("duration").ValueKind == JsonValueKind.Number ? r.GetProperty("duration").GetDouble() - seconds : 999), Lines: Synced(r), SameSong: Same(r, "trackName", plain) && Same(r, "artistName", first)))
+            .Where(r => r.Lines.Count > 0 && r.Lines[^1].At.TotalSeconds <= seconds && (r.Off <= 3 || (r.Off <= 8 && r.SameSong)))
             .OrderBy(r => r.Off).Select(r => r.Lines).FirstOrDefault() ?? None;
+    }
+
+    /// <summary>Compares letters and digits only, so punctuation and extra artists don't matter.</summary>
+    static bool Same(JsonElement e, string field, string wanted)
+    {
+        static string Plain(string t) => new(t.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        return Plain(wanted) is { Length: > 0 } w && e.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String && Plain(v.GetString()!).StartsWith(w, StringComparison.Ordinal);
     }
 
     static IReadOnlyList<LyricLine> Synced(JsonElement e) =>
