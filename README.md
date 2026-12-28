@@ -10,12 +10,12 @@ A small now-playing pill for the top of your Windows screen. It shows the cover,
 
 ## Features
 
-- Works with any player that shows up in Windows' media controls
+- Works with any player that shows up in Windows' media controls; other apps can show their name and icon while they make sound
 - Visualizer driven by the actual sound output, coloured to match the cover
 - Synced lyrics, seeking, and gliding text for long titles
 - Scroll over the pill to change the volume
-- Follows every player, or only the one you pick under **Show music from** in the right-click menu
-- Hides in fullscreen apps and slides away after 30 seconds of pause (2 seconds if you picked one player)
+- Pick which apps may appear: **Choose apps…** in the right-click menu lists everything that makes sound, with a switch for each
+- Hides in fullscreen apps and slides away after 30 seconds of pause (or right away, if you turn on **Hide right after pausing**)
 
 ## Install
 
@@ -54,6 +54,8 @@ The installer script downloads Inno Setup as a NuGet package into `obj`; nothing
 | `IslandWindow.cs` | The pill: layout, animation, input |
 | `Controls.cs` | Springs, buttons, bars, lyrics view, cover colours |
 | `MediaService.cs` | Follows Windows' media sessions |
+| `SoundApps.cs` | Finds the apps that make sound |
+| `AppPicker.cs` | The window with a switch per app |
 | `AudioSpectrum.cs` | Turns the sound output into five bars |
 | `VolumeService.cs` | Main volume |
 | `LyricsService.cs` | Finds and parses synced lyrics |

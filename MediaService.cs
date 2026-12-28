@@ -13,6 +13,9 @@ using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPl
 
 namespace TunePill;
 
+/// <summary>A row in the app picker.</summary>
+sealed record ListedApp(string Key, string Name, string Location, bool Open, bool HasMedia, bool Playing);
+
 /// <summary>Follows whatever Windows considers "now playing". All state lives on the UI thread.</summary>
 sealed class MediaService(Settings settings)
 {
@@ -33,6 +36,8 @@ sealed class MediaService(Settings settings)
 
     public bool HasSession { get; private set; }
     public bool IsPlaying { get; private set; }
+    /// <summary>The app only makes sound: no song, no controls.</summary>
+    public bool SoundOnly { get; private set; }
     public bool CanPrevious { get; private set; }
     public bool CanNext { get; private set; }
     public bool CanSeek { get; private set; }
@@ -66,15 +71,76 @@ sealed class MediaService(Settings settings)
         poll.Start();
     }
 
-    /// <summary>App IDs of every player open right now, chosen or not.</summary>
-    public List<string> Players()
+    /// <summary>Every app with sound output or media controls, plus those with a saved choice.</summary>
+    public async Task<List<ListedApp>> AppsAsync()
     {
-        try { return _manager?.GetSessions().Select(s => s.SourceAppUserModelId).Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new(); }
-        catch (System.Runtime.InteropServices.COMException) { return new(); } // a player closed mid-read
+        var apps = settings.Apps.ToDictionary(a => a.Key, a => new ListedApp(a.Key, a.Value.Name, a.Value.Location, false, false, false));
+        foreach (var a in await SoundApps.ScanAsync())
+        {
+            apps[a.Key] = new ListedApp(a.Key, a.Name, a.Location, true, false, a.Playing);
+            // Programs move when they update; remember where the icon is now.
+            if (settings.Apps.TryGetValue(a.Key, out var choice)) settings.Apps[a.Key] = choice with { Name = a.Name, Location = a.Location };
+        }
+        try
+        {
+            if (_manager is not null)
+                foreach (var s in _manager.GetSessions())
+                {
+                    string id = s.SourceAppUserModelId, key = SoundApps.KeyOf(id);
+                    bool playing = s.GetPlaybackInfo()?.PlaybackStatus == Status.Playing;
+                    apps[key] = apps.TryGetValue(key, out var a)
+                        ? a with { Open = true, HasMedia = true, Playing = a.Playing || playing }
+                        : new ListedApp(key, Native.AppName(id), @"shell:AppsFolder\" + id, true, true, playing);
+                }
+        }
+        catch (System.Runtime.InteropServices.COMException) { /* a player closed mid-read */ }
+        return apps.Values.ToList();
     }
 
-    /// <summary>Applies a newly chosen player.</summary>
-    public Task PlayerChangedAsync() => RefreshAsync();
+    /// <summary>Applies changed app choices.</summary>
+    public Task AppsChangedAsync() => RefreshAsync();
+
+    SoundApp? _sound;
+    DateTime _heardAt;
+
+    /// <summary>A chosen app without media controls that is making sound, or did a moment ago.</summary>
+    async Task<SoundApp?> FindSoundAsync(HashSet<string> withMedia)
+    {
+        bool Wanted(string key) => settings.Shows(key, false) && !withMedia.Contains(key);
+        if (!settings.Apps.Keys.Any(Wanted)) return _sound = null;
+        var heard = (await SoundApps.ScanAsync()).Where(a => a.Playing && Wanted(a.Key)).ToList();
+        if (heard.Count > 0)
+        {
+            _sound = heard.FirstOrDefault(a => a.Key == _sound?.Key) ?? heard[0];
+            _heardAt = DateTime.UtcNow;
+        }
+        // Stays a little longer, so the pill slides away before its content changes.
+        else if (_sound is not null && (!Wanted(_sound.Key) || DateTime.UtcNow - _heardAt > TimeSpan.FromSeconds(6))) _sound = null;
+        return _sound;
+    }
+
+    void ShowSound(SoundApp app)
+    {
+        _session = null;
+        HasSession = SoundOnly = true;
+        IsPlaying = DateTime.UtcNow - _heardAt < TimeSpan.FromSeconds(2.5); // bridges short silences
+        CanPrevious = CanNext = CanSeek = false;
+        Duration = _position = TimeSpan.Zero;
+        Source = app.Key;
+        string key = app.Key + "\nsound";
+        bool changed = key != _key, first = _key == "";
+        if (changed)
+        {
+            _key = key;
+            (Title, Artist, Album) = (app.Name, "Playing sound", "");
+            _artHash = key;
+            Art = Native.AppIcon(app.Location);
+        }
+        Changed?.Invoke();
+        if (!changed) return;
+        ArtChanged?.Invoke();
+        if (!first) TrackChanged?.Invoke();
+    }
 
     void Post(Action a) => _ui.BeginInvoke(a);
 
@@ -121,13 +187,16 @@ sealed class MediaService(Settings settings)
 
     async Task RefreshCoreAsync()
     {
-        var onlyPlayer = settings.OnlyPlayer;
-        bool Allowed(Session? s) => s is not null && (string.IsNullOrEmpty(onlyPlayer) || string.Equals(s.SourceAppUserModelId, onlyPlayer, StringComparison.OrdinalIgnoreCase));
-        var sessions = _manager!.GetSessions().Where(Allowed).ToList();
+        var all = _manager!.GetSessions().Select(s => (Session: s, Key: SoundApps.KeyOf(s.SourceAppUserModelId))).ToList();
+        var sessions = all.Where(a => settings.Shows(a.Key, true)).Select(a => a.Session).ToList();
         var current = _manager.GetCurrentSession();
-        if (!Allowed(current)) current = sessions.FirstOrDefault();
+        if (current is null || !settings.Shows(SoundApps.KeyOf(current.SourceAppUserModelId), true)) current = sessions.FirstOrDefault();
         static bool Playing(Session? s) => s?.GetPlaybackInfo()?.PlaybackStatus == Status.Playing;
         var pick = Playing(current) ? current : sessions.FirstOrDefault(Playing) ?? current;
+
+        if (Playing(pick)) _sound = null;
+        else if (await FindSoundAsync(all.Select(a => a.Key).ToHashSet()) is { } sound) { ShowSound(sound); return; }
+        SoundOnly = false;
 
         if (pick is null)
         {

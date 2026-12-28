@@ -20,8 +20,8 @@ sealed class IslandWindow : Window
 
     readonly MediaService _media;
     readonly Settings _settings;
-    /// <summary>How long the island stays after a pause. Tied to one player it leaves almost at once; 2 s bridges song changes.</summary>
-    TimeSpan IdleAfter => TimeSpan.FromSeconds(string.IsNullOrEmpty(_settings.OnlyPlayer) ? 30 : 2);
+    /// <summary>How long the island stays after a pause; 2 s bridges song changes.</summary>
+    TimeSpan IdleAfter => TimeSpan.FromSeconds(_settings.HideOnPause || _media.SoundOnly ? 2 : 30);
     readonly AudioSpectrum _audio = new();
     readonly VolumeService _volume = new();
     readonly LyricsService _lyrics = new();
@@ -277,23 +277,20 @@ sealed class IslandWindow : Window
         _play.Show(_media.IsPlaying ? 1 : 0);
         _previous.IsEnabled = _media.CanPrevious;
         _next.IsEnabled = _media.CanNext;
+        _play.IsEnabled = !_media.SoundOnly;
         _title.Text = _media.Title;
         _artist.Text = _media.Artist;
         _art.Target = _media.IsPlaying ? 1 : 0.9;
         UpdateTime();
-        _lyrics.Follow(_media, _settings.Lyrics);
+        _lyrics.Follow(_media, _settings.Lyrics && !_media.SoundOnly);
         Wake();
     }
 
     /// <summary>Applies a changed menu setting right away.</summary>
     public void SettingsChanged() => OnMedia();
 
-    /// <summary>Follows the player just chosen in the menu.</summary>
-    public async void PlayerChanged()
-    {
-        await _media.PlayerChangedAsync();
-        _awakeUntil = DateTime.UtcNow + IdleAfter;
-    }
+    /// <summary>Applies changed app choices right away.</summary>
+    public async void AppsChanged() => await _media.AppsChangedAsync();
 
     void OnTrack()
     {

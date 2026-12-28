@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
@@ -12,6 +14,9 @@ using Forms = System.Windows.Forms;
 
 namespace TunePill;
 
+/// <summary>One switch in the app picker. Name and location keep the row readable while the app is closed.</summary>
+sealed record AppChoice(string Name, string Location, bool Show);
+
 sealed class Settings
 {
     static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TunePill");
@@ -21,13 +26,31 @@ sealed class Settings
     public double OffsetX { get; set; }
     public bool SongPeek { get; set; } = true;
     public bool Lyrics { get; set; } = true;
-    /// <summary>App ID of the only player to follow, e.g. "spotifast.exe"; null follows every player.</summary>
-    public string? OnlyPlayer { get; set; }
+    /// <summary>Hide about 2 seconds after a pause instead of 30.</summary>
+    public bool HideOnPause { get; set; }
+    /// <summary>Whether media players without a choice of their own are shown.</summary>
+    public bool ShowNewPlayers { get; set; } = true;
+    /// <summary>Choices made in the app picker, by <see cref="SoundApp.Key"/>.</summary>
+    public Dictionary<string, AppChoice> Apps { get; set; } = new();
+    /// <summary>Written by 1.2.0 only; Load turns it into the settings above.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? OnlyPlayer { get; set; }
+
+    /// <summary>Apps that make sound but have no media controls stay hidden until switched on.</summary>
+    public bool Shows(string key, bool hasMedia) => Apps.TryGetValue(key, out var choice) ? choice.Show : hasMedia && ShowNewPlayers;
 
     public static Settings Load()
     {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        try { return Upgrade(JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new()); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+    }
+
+    static Settings Upgrade(Settings s)
+    {
+        s.Apps ??= new();
+        if (string.IsNullOrEmpty(s.OnlyPlayer)) return s;
+        s.Apps[SoundApps.KeyOf(s.OnlyPlayer)] = new AppChoice(Native.AppName(s.OnlyPlayer), @"shell:AppsFolder\" + s.OnlyPlayer, true);
+        (s.OnlyPlayer, s.ShowNewPlayers, s.HideOnPause) = (null, false, true);
+        return s;
     }
 
     public void Save()
@@ -84,27 +107,21 @@ static class Program
         startup.Click += (_, _) => Settings.StartsWithWindows = startup.Checked;
         menu.Opening += (_, _) => startup.Checked = Settings.StartsWithWindows;
         menu.Items.Add(startup);
-        var players = new Forms.ToolStripMenuItem("Show music from");
-        void ListPlayers()
+        AppPicker? picker = null;
+        menu.Items.Add("Choose apps…", null, (_, _) =>
         {
-            players.DropDownItems.Clear();
-            void Add(string text, string? id)
+            if (picker is null)
             {
-                var item = new Forms.ToolStripMenuItem(text.Replace("&", "&&")) { Checked = string.Equals(id, settings.OnlyPlayer, StringComparison.OrdinalIgnoreCase) };
-                item.Click += (_, _) => { settings.OnlyPlayer = id; settings.Save(); island.PlayerChanged(); };
-                players.DropDownItems.Add(item);
+                picker = new AppPicker(media, settings, island.AppsChanged);
+                picker.Closed += (_, _) => picker = null;
+                picker.Show();
             }
-            Add("All apps", null);
-            players.DropDownItems.Add(new Forms.ToolStripSeparator());
-            var apps = media.Players();
-            // The chosen app stays listed while it is closed.
-            if (settings.OnlyPlayer is { } only && !apps.Contains(only, StringComparer.OrdinalIgnoreCase)) apps.Add(only);
-            foreach (var (name, id) in apps.Select(id => (Native.AppName(id), id)).OrderBy(a => a.Item1, StringComparer.CurrentCultureIgnoreCase)) Add(name, id);
-            if (apps.Count == 0) players.DropDownItems.Add(new Forms.ToolStripMenuItem("Play something to see its app here") { Enabled = false });
-        }
-        ListPlayers();
-        menu.Opening += (_, _) => ListPlayers();
-        menu.Items.Add(players);
+            picker.WindowState = WindowState.Normal;
+            picker.Activate();
+        });
+        var pause = new Forms.ToolStripMenuItem("Hide right after pausing") { CheckOnClick = true, Checked = settings.HideOnPause };
+        pause.Click += (_, _) => { settings.HideOnPause = pause.Checked; settings.Save(); };
+        menu.Items.Add(pause);
         var peek = new Forms.ToolStripMenuItem("Show title on song change") { CheckOnClick = true, Checked = settings.SongPeek };
         peek.Click += (_, _) => { settings.SongPeek = peek.Checked; settings.Save(); };
         menu.Items.Add(peek);
@@ -184,7 +201,7 @@ static class Program
         var report = "";
         async void Check()
         {
-            try { await live.StartAsync(); report += $"session={live.HasSession} source={live.Source} playing={live.IsPlaying} titleKnown={live.Title != ""} art={live.Art?.PixelWidth} duration={live.Duration} seek={live.CanSeek} prev={live.CanPrevious} next={live.CanNext}\n"; foreach (var id in live.Players()) report += $"player {id} = {Native.AppName(id)}\n"; }
+            try { await live.StartAsync(); report += $"session={live.HasSession} source={live.Source} playing={live.IsPlaying} titleKnown={live.Title != ""} art={live.Art?.PixelWidth} duration={live.Duration} seek={live.CanSeek} prev={live.CanPrevious} next={live.CanNext}\n"; foreach (var a in await live.AppsAsync()) report += $"app {a}\n"; }
             catch (Exception e) { report += "media: " + e + "\n"; }
             using var audio = new AudioSpectrum();
             audio.Ensure(true);
