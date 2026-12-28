@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
@@ -20,6 +21,8 @@ sealed class Settings
     public double OffsetX { get; set; }
     public bool SongPeek { get; set; } = true;
     public bool Lyrics { get; set; } = true;
+    /// <summary>App ID of the only player to follow, e.g. "spotifast.exe"; null follows every player.</summary>
+    public string? OnlyPlayer { get; set; }
 
     public static Settings Load()
     {
@@ -65,22 +68,43 @@ static class Program
         app.Startup += async (_, _) =>
         {
             var settings = Settings.Load();
-            var media = new MediaService();
+            var media = new MediaService(settings);
             var island = new IslandWindow(media, settings);
-            CreateTray(app, island, settings);
+            CreateTray(app, island, media, settings);
             await media.StartAsync();
             island.Begin();
         };
         app.Run();
     }
 
-    static void CreateTray(Application app, IslandWindow island, Settings settings)
+    static void CreateTray(Application app, IslandWindow island, MediaService media, Settings settings)
     {
         var menu = new Forms.ContextMenuStrip();
         var startup = new Forms.ToolStripMenuItem("Start with Windows") { CheckOnClick = true };
         startup.Click += (_, _) => Settings.StartsWithWindows = startup.Checked;
         menu.Opening += (_, _) => startup.Checked = Settings.StartsWithWindows;
         menu.Items.Add(startup);
+        var players = new Forms.ToolStripMenuItem("Show music from");
+        void ListPlayers()
+        {
+            players.DropDownItems.Clear();
+            void Add(string text, string? id)
+            {
+                var item = new Forms.ToolStripMenuItem(text.Replace("&", "&&")) { Checked = string.Equals(id, settings.OnlyPlayer, StringComparison.OrdinalIgnoreCase) };
+                item.Click += (_, _) => { settings.OnlyPlayer = id; settings.Save(); island.PlayerChanged(); };
+                players.DropDownItems.Add(item);
+            }
+            Add("All apps", null);
+            players.DropDownItems.Add(new Forms.ToolStripSeparator());
+            var apps = media.Players();
+            // The chosen app stays listed while it is closed.
+            if (settings.OnlyPlayer is { } only && !apps.Contains(only, StringComparer.OrdinalIgnoreCase)) apps.Add(only);
+            foreach (var (name, id) in apps.Select(id => (Native.AppName(id), id)).OrderBy(a => a.Item1, StringComparer.CurrentCultureIgnoreCase)) Add(name, id);
+            if (apps.Count == 0) players.DropDownItems.Add(new Forms.ToolStripMenuItem("Play something to see its app here") { Enabled = false });
+        }
+        ListPlayers();
+        menu.Opening += (_, _) => ListPlayers();
+        menu.Items.Add(players);
         var peek = new Forms.ToolStripMenuItem("Show title on song change") { CheckOnClick = true, Checked = settings.SongPeek };
         peek.Click += (_, _) => { settings.SongPeek = peek.Checked; settings.Save(); };
         menu.Items.Add(peek);
@@ -110,8 +134,9 @@ static class Program
     static void Snapshot(string folder)
     {
         Directory.CreateDirectory(folder);
-        var media = new MediaService();
-        var island = new IslandWindow(media, new Settings { Lyrics = false });
+        var sample = new Settings { Lyrics = false };
+        var media = new MediaService(sample);
+        var island = new IslandWindow(media, sample);
         island.Content = null;
         var stage = new System.Windows.Controls.Grid { Width = 474, Height = 290, Background = new LinearGradientBrush(Color.FromRgb(0x7F, 0x9C, 0xB8), Color.FromRgb(0xD9, 0xC7, 0xB0), 40) };
         System.Windows.Documents.TextElement.SetFontFamily(stage, island.FontFamily);
@@ -154,12 +179,12 @@ static class Program
         Shot("5-paused-no-cover", 1, 0, none);
         Shot("6-paused-compact", 0, 0, none);
 
-        var live = new MediaService();
+        var live = new MediaService(Settings.Load());
         var done = new DispatcherFrame();
         var report = "";
         async void Check()
         {
-            try { await live.StartAsync(); report += $"session={live.HasSession} source={live.Source} playing={live.IsPlaying} titleKnown={live.Title != ""} art={live.Art?.PixelWidth} duration={live.Duration} seek={live.CanSeek} prev={live.CanPrevious} next={live.CanNext}\n"; }
+            try { await live.StartAsync(); report += $"session={live.HasSession} source={live.Source} playing={live.IsPlaying} titleKnown={live.Title != ""} art={live.Art?.PixelWidth} duration={live.Duration} seek={live.CanSeek} prev={live.CanPrevious} next={live.CanNext}\n"; foreach (var id in live.Players()) report += $"player {id} = {Native.AppName(id)}\n"; }
             catch (Exception e) { report += "media: " + e + "\n"; }
             using var audio = new AudioSpectrum();
             audio.Ensure(true);

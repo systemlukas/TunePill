@@ -14,7 +14,7 @@ using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPl
 namespace TunePill;
 
 /// <summary>Follows whatever Windows considers "now playing". All state lives on the UI thread.</summary>
-sealed class MediaService
+sealed class MediaService(Settings settings)
 {
     readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     readonly List<Session> _hooked = new();
@@ -66,6 +66,16 @@ sealed class MediaService
         poll.Start();
     }
 
+    /// <summary>App IDs of every player open right now, chosen or not.</summary>
+    public List<string> Players()
+    {
+        try { return _manager?.GetSessions().Select(s => s.SourceAppUserModelId).Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new(); }
+        catch (System.Runtime.InteropServices.COMException) { return new(); } // a player closed mid-read
+    }
+
+    /// <summary>Applies a newly chosen player.</summary>
+    public Task PlayerChangedAsync() => RefreshAsync();
+
     void Post(Action a) => _ui.BeginInvoke(a);
 
     void Hook()
@@ -111,9 +121,13 @@ sealed class MediaService
 
     async Task RefreshCoreAsync()
     {
-        var current = _manager!.GetCurrentSession();
+        var onlyPlayer = settings.OnlyPlayer;
+        bool Allowed(Session? s) => s is not null && (string.IsNullOrEmpty(onlyPlayer) || string.Equals(s.SourceAppUserModelId, onlyPlayer, StringComparison.OrdinalIgnoreCase));
+        var sessions = _manager!.GetSessions().Where(Allowed).ToList();
+        var current = _manager.GetCurrentSession();
+        if (!Allowed(current)) current = sessions.FirstOrDefault();
         static bool Playing(Session? s) => s?.GetPlaybackInfo()?.PlaybackStatus == Status.Playing;
-        var pick = Playing(current) ? current : _manager.GetSessions().FirstOrDefault(Playing) ?? current;
+        var pick = Playing(current) ? current : sessions.FirstOrDefault(Playing) ?? current;
 
         if (pick is null)
         {

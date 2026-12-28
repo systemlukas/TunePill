@@ -34,6 +34,27 @@ static class Native
     public static void KeepOnTop(IntPtr h) =>
         SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // NOSIZE | NOMOVE | NOACTIVATE
 
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+        void BindToHandler();
+        void GetParent();
+        [PreserveSig] int GetDisplayName(uint form, [MarshalAs(UnmanagedType.LPWStr)] out string? name);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHCreateItemFromParsingName(string path, IntPtr context, in Guid iid, out IShellItem? item);
+
+    /// <summary>The Start menu name of an app ID, or the ID itself made readable.</summary>
+    public static string AppName(string id)
+    {
+        if (SHCreateItemFromParsingName(@"shell:AppsFolder\" + id, IntPtr.Zero, typeof(IShellItem).GUID, out var item) == 0
+            && item!.GetDisplayName(0, out var name) == 0 && !string.IsNullOrWhiteSpace(name)) return name;
+        string file = id[(id.LastIndexOf('\\') + 1)..];
+        if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || file.Length == 4) return id;
+        return char.ToUpper(file[0]) + file[1..^4];
+    }
+
     static IntPtr _fullscreen;
 
     /// <summary>True while a borderless window fills the island's monitor, even if focus moved to another monitor.</summary>

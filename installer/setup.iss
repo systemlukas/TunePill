@@ -4,8 +4,8 @@
 [Setup]
 AppId={{B1F4A9D3-58C7-4E0A-A6B2-7D93C5E81F24}
 AppName={#App}
-AppVersion=1.1.1
-AppVerName={#App} 1.1.1
+AppVersion=1.2.0
+AppVerName={#App} 1.2.0
 DefaultDirName={autopf}\{#App}
 DisableProgramGroupPage=yes
 ; Per user, so no administrator prompt

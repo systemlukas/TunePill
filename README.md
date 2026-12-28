@@ -14,7 +14,8 @@ A small now-playing pill for the top of your Windows screen. It shows the cover,
 - Visualizer driven by the actual sound output, coloured to match the cover
 - Synced lyrics, seeking, and gliding text for long titles
 - Scroll over the pill to change the volume
-- Hides in fullscreen apps and slides away after 30 seconds of pause
+- Follows every player, or only the one you pick under **Show music from** in the right-click menu
+- Hides in fullscreen apps and slides away after 30 seconds of pause (2 seconds if you picked one player)
 
 ## Install
 

@@ -17,10 +17,11 @@ sealed class IslandWindow : Window
     const double CompactW = 200, CompactH = 40, OpenW = 384, OpenH = 178, Gap = 8;
     const double LyricsH = 54, PeekW = 132;
     const double WinW = OpenW + 90, WinH = OpenH + LyricsH + 70;
-    static readonly TimeSpan IdleAfter = TimeSpan.FromSeconds(30);
 
     readonly MediaService _media;
     readonly Settings _settings;
+    /// <summary>How long the island stays after a pause. Tied to one player it leaves almost at once; 2 s bridges song changes.</summary>
+    TimeSpan IdleAfter => TimeSpan.FromSeconds(string.IsNullOrEmpty(_settings.OnlyPlayer) ? 30 : 2);
     readonly AudioSpectrum _audio = new();
     readonly VolumeService _volume = new();
     readonly LyricsService _lyrics = new();
@@ -67,7 +68,7 @@ sealed class IslandWindow : Window
     Point _downAt;
     double _downOffset;
     TimeSpan _lastFrame;
-    DateTime _awakeUntil = DateTime.UtcNow + IdleAfter;
+    DateTime _awakeUntil;
     int _polls, _line = int.MinValue;
     double _seekRest = 1;
     DateTime _peekUntil, _volumeUntil;
@@ -79,6 +80,7 @@ sealed class IslandWindow : Window
     public IslandWindow(MediaService media, Settings settings)
     {
         (_media, _settings) = (media, settings);
+        _awakeUntil = DateTime.UtcNow + IdleAfter;
         Title = "TunePill";
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -285,6 +287,13 @@ sealed class IslandWindow : Window
 
     /// <summary>Applies a changed menu setting right away.</summary>
     public void SettingsChanged() => OnMedia();
+
+    /// <summary>Follows the player just chosen in the menu.</summary>
+    public async void PlayerChanged()
+    {
+        await _media.PlayerChangedAsync();
+        _awakeUntil = DateTime.UtcNow + IdleAfter;
+    }
 
     void OnTrack()
     {
