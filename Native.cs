@@ -38,6 +38,16 @@ static class Native
     public static void KeepOnTop(IntPtr h) =>
         SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // NOSIZE | NOMOVE | NOACTIVATE
 
+    /// <summary>Puts a window at an exact place in physical pixels. A monitor with other scaling makes WPF resize it on arrival, so it may take a second go.</summary>
+    public static void MoveTo(IntPtr h, int x, int y, int w, int hgt)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            if (GetWindowRect(h, out RECT r) && r.Left == x && r.Top == y && r.Right == x + w && r.Bottom == y + hgt) return;
+            SetWindowPos(h, IntPtr.Zero, x, y, w, hgt, 0x0004 | 0x0010); // NOZORDER | NOACTIVATE
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct RAWINPUTDEVICE { public ushort UsagePage, Usage; public uint Flags; public IntPtr Target; }
     [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(in RAWINPUTDEVICE d, uint count, uint size);
     [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr input, uint command, byte[] data, ref uint size, uint headerSize);

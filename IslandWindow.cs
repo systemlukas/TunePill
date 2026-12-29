@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -8,6 +9,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Forms = System.Windows.Forms;
 
 namespace TunePill;
 
@@ -63,10 +65,13 @@ sealed class IslandWindow : Window
     readonly IconButton _next = new("Next", "M11.5,1 L14,1 L14,15 L11.5,15 Z M1,1.4 L10.8,8 L1,14.6 Z");
 
     IntPtr _handle;
-    bool _looping, _down, _dragging, _seeking;
+    bool _looping, _down, _dragging, _seeking, _watching;
+    Forms.ContextMenuStrip? _menu; // while it is open
     double _seekTo;
-    Point _downAt;
-    double _downOffset;
+    Native.POINT _downAt;
+    double _grab; // from the island's middle to the cursor, in DIPs
+    Display? _display;
+    double _middle; // of the island, in physical pixels
     TimeSpan _lastFrame;
     DateTime _awakeUntil;
     int _polls, _line = int.MinValue;
@@ -101,7 +106,6 @@ sealed class IslandWindow : Window
         _volume.Changed += OnVolume;
         OnArt();
         ApplyLayout();
-        Place();
     }
 
     public UIElement Root => _root;
@@ -155,7 +159,8 @@ sealed class IslandWindow : Window
         _pill.MouseRightButtonUp += (_, _) => MenuRequested?.Invoke();
         _pill.MouseLeftButtonDown += (_, _) =>
         {
-            (_down, _dragging, _downAt, _downOffset) = (true, false, CursorDip(), _settings.OffsetX);
+            Native.GetCursorPos(out _downAt);
+            (_down, _dragging, _grab) = (true, false, (_downAt.X - _middle) / (_display?.Scale ?? 1));
             _press.Target = 1;
             _pill.CaptureMouse();
             Wake();
@@ -163,12 +168,10 @@ sealed class IslandWindow : Window
         _pill.MouseMove += (_, _) =>
         {
             if (!_down) return;
-            double dx = CursorDip().X - _downAt.X;
-            if (!_dragging && Math.Abs(dx) < 6) return;
+            Native.GetCursorPos(out var p);
+            if (!_dragging && Math.Abs(p.X - _downAt.X) < 6 * (_display?.Scale ?? 1) && _display?.Bounds.Contains(p.X, p.Y) != false) return;
             _dragging = true;
-            double x = _downOffset + dx;
-            _settings.OffsetX = Math.Abs(x) < 18 ? 0 : x; // snaps to the middle
-            Place();
+            DragTo(p);
         };
         _pill.MouseLeftButtonUp += (_, _) =>
         {
@@ -176,10 +179,10 @@ sealed class IslandWindow : Window
             bool click = !_dragging;
             _pill.ReleaseMouseCapture();
             if (click) SetOpen(_open.Target < 0.5);
-            else _settings.Save();
         };
         _pill.LostMouseCapture += (_, _) =>
         {
+            if (_dragging) _settings.Save();
             _down = _dragging = false;
             _press.Target = 0;
             _hover.Target = _pill.IsMouseOver ? 1 : 0;
@@ -210,20 +213,41 @@ sealed class IslandWindow : Window
         _handle = new WindowInteropHelper(this).Handle;
         Native.MakeOverlay(_handle);
         HwndSource.FromHwnd(_handle).AddHook(OnMessage);
+        Place();
     }
 
-    /// <summary>Opens or closes the card. The mouse is only watched outside the island while the card is open.</summary>
+    /// <summary>Opens or closes the card. The mouse is only watched outside the island while the card or the menu is open.</summary>
     void SetOpen(bool open)
     {
-        if (open != _open.Target > 0.5) Native.WatchMouse(_handle, open);
         _open.Target = open ? 1 : 0;
+        WatchMouse();
         Wake();
     }
+
+    void WatchMouse()
+    {
+        bool watch = _open.Target > 0.5 || _menu is not null;
+        if (watch != _watching) Native.WatchMouse(_handle, _watching = watch);
+    }
+
+    /// <summary>Closes the menu on a click elsewhere; it cannot notice one itself because the island never has focus.</summary>
+    public void Watch(Forms.ContextMenuStrip menu)
+    {
+        menu.Opened += (_, _) => { _menu = menu; WatchMouse(); };
+        menu.Closed += (_, _) => { if (_menu == menu) _menu = null; WatchMouse(); };
+    }
+
+    static bool CursorOn(Forms.ToolStripDropDown menu) => menu.Visible && (menu.Bounds.Contains(Forms.Cursor.Position)
+        || menu.Items.OfType<Forms.ToolStripMenuItem>().Any(i => i.HasDropDownItems && CursorOn(i.DropDown)));
 
     IntPtr OnMessage(IntPtr h, int message, IntPtr w, IntPtr l, ref bool handled)
     {
         // The island never has focus, so a click elsewhere is only noticed this way.
-        if (message == Native.WM_INPUT && _open.Target > 0.5 && Native.IsMousePress(l) && !CursorOnPill()) SetOpen(false);
+        if (message == Native.WM_INPUT && Native.IsMousePress(l))
+        {
+            if (_menu is { } menu && !CursorOn(menu)) menu.Close();
+            if (_open.Target > 0.5 && !CursorOnPill()) SetOpen(false);
+        }
         return IntPtr.Zero;
     }
 
@@ -244,22 +268,51 @@ sealed class IslandWindow : Window
         Poll();
     }
 
-    double DpiScale => PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1;
-
-    Point CursorDip()
-    {
-        Native.GetCursorPos(out var p);
-        double s = DpiScale;
-        return new Point(p.X / s, p.Y / s);
-    }
-
     public void Place()
     {
-        var area = SystemParameters.WorkArea;
-        double limit = Math.Max(0, area.Width / 2 - OpenW / 2 - 8);
-        _settings.OffsetX = Math.Clamp(_settings.OffsetX, -limit, limit);
-        Left = area.Left + area.Width / 2 + _settings.OffsetX - WinW / 2;
-        Top = area.Top;
+        if (_handle == IntPtr.Zero || Display.Find(_settings.Monitor) is not { } d) return;
+        _display = d;
+        _middle = d.Work.Left + d.Work.Width / 2.0 + Within(d, _settings.OffsetX) * d.Scale;
+        Native.MoveTo(_handle, (int)Math.Round(_middle - WinW * d.Scale / 2), d.Work.Top, (int)Math.Round(WinW * d.Scale), (int)Math.Round(WinH * d.Scale));
+    }
+
+    /// <summary>Limits an offset so that the opened card still fits on the monitor.</summary>
+    static double Within(Display d, double offset)
+    {
+        double limit = Math.Max(0, d.Work.Width / d.Scale / 2 - OpenW / 2 - 8);
+        return Math.Clamp(offset, -limit, limit);
+    }
+
+    /// <summary>Follows the cursor, also onto another monitor.</summary>
+    void DragTo(Native.POINT p)
+    {
+        if ((Display.At(p.X, p.Y) ?? _display) is not { } d) return;
+        double x = (p.X - d.Work.Left - d.Work.Width / 2.0) / d.Scale - _grab;
+        _settings.OffsetX = Math.Abs(x) < 18 ? 0 : Within(d, x); // snaps to the middle
+        _settings.Monitor = d.Id;
+        Place();
+    }
+
+    /// <summary>The monitor the island is on, which is the main one while the chosen one is not connected.</summary>
+    public string? DisplayId => Display.Find(_settings.Monitor)?.Id;
+
+    /// <summary>Moves the island to the middle of a monitor and shows it there for a moment.</summary>
+    public void MoveTo(Display d)
+    {
+        (_settings.Monitor, _settings.OffsetX) = (d.Id, 0);
+        _settings.Save();
+        Place();
+        _awakeUntil = Max(_awakeUntil, DateTime.UtcNow + TimeSpan.FromSeconds(5));
+    }
+
+    /// <summary>Whether the cursor touches the top screen edge above the island.</summary>
+    bool CursorAtEdge()
+    {
+        Native.GetCursorPos(out var p);
+        if (_display is not { } d || !d.Bounds.Contains(p.X, p.Y) || Math.Abs(p.X - _middle) >= CompactW / 2 * d.Scale) return false;
+        // With another monitor above, the cursor does not stop at the edge, so the strip is taller.
+        double strip = Display.At(p.X, d.Bounds.Top - 1) is null ? 1 : 8;
+        return p.Y <= d.Work.Top + strip * d.Scale;
     }
 
     void Poll()
@@ -269,15 +322,14 @@ sealed class IslandWindow : Window
         if (_media.IsPlaying || _pill.IsMouseOver || _down || _seeking) _awakeUntil = Max(_awakeUntil, now + IdleAfter);
 
         // Touching the top edge brings a sleeping island back.
-        var cursor = CursorDip();
-        if (_reveal.Target < 0.5 && cursor.Y <= Top + 1 && Math.Abs(cursor.X - (Left + WinW / 2)) < CompactW / 2)
+        if (_reveal.Target < 0.5 && CursorAtEdge())
             _awakeUntil = Max(_awakeUntil, now + TimeSpan.FromSeconds(5));
 
         bool show = _media.HasSession && !fullscreen && now < _awakeUntil;
         if (show != _reveal.Target > 0.5)
         {
             _reveal.Target = show ? 1 : 0;
-            if (show) { if (!IsVisible) Show(); }
+            if (show) { if (!IsVisible) Show(); Place(); }
             else SetOpen(false);
             Wake();
         }
@@ -288,6 +340,7 @@ sealed class IslandWindow : Window
             _volume.Ensure();
             _audio.Ensure(show && _media.IsPlaying);
             if (show) Native.KeepOnTop(_handle);
+            if (show && !_down) Place(); // monitors and taskbars come and go
             if (show && _open.Target > 0.5) UpdateTime();
         }
     }

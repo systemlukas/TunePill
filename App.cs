@@ -24,6 +24,8 @@ sealed class Settings
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "TunePill";
 
     public double OffsetX { get; set; }
+    /// <summary><see cref="Display.Id"/> of the monitor to sit on; null is the main one.</summary>
+    public string? Monitor { get; set; }
     public bool SongPeek { get; set; } = true;
     public bool Lyrics { get; set; } = true;
     /// <summary>Hide about 2 seconds after a pause instead of 30.</summary>
@@ -102,35 +104,56 @@ static class Program
 
     static void CreateTray(Application app, IslandWindow island, MediaService media, Settings settings)
     {
-        var menu = new Forms.ContextMenuStrip();
-        var startup = new Forms.ToolStripMenuItem("Start with Windows") { CheckOnClick = true };
-        startup.Click += (_, _) => Settings.StartsWithWindows = startup.Checked;
-        menu.Opening += (_, _) => startup.Checked = Settings.StartsWithWindows;
-        menu.Items.Add(startup);
         AppPicker? picker = null;
-        menu.Items.Add("Choose apps…", null, (_, _) =>
+
+        // Built anew for every opening: a reused menu gets the wrong size on a monitor with other scaling.
+        Forms.ContextMenuStrip Build()
         {
-            if (picker is null)
+            var menu = new Forms.ContextMenuStrip();
+            island.Watch(menu);
+            var startup = new Forms.ToolStripMenuItem("Start with Windows") { CheckOnClick = true };
+            startup.Click += (_, _) => Settings.StartsWithWindows = startup.Checked;
+            menu.Opening += (_, _) => startup.Checked = Settings.StartsWithWindows;
+            menu.Items.Add(startup);
+            menu.Items.Add("Choose apps…", null, (_, _) =>
             {
-                picker = new AppPicker(media, settings, island.AppsChanged);
-                picker.Closed += (_, _) => picker = null;
-                picker.Show();
-            }
-            picker.WindowState = WindowState.Normal;
-            picker.Activate();
-        });
-        var pause = new Forms.ToolStripMenuItem("Hide right after pausing") { CheckOnClick = true, Checked = settings.HideOnPause };
-        pause.Click += (_, _) => { settings.HideOnPause = pause.Checked; settings.Save(); };
-        menu.Items.Add(pause);
-        var peek = new Forms.ToolStripMenuItem("Show title on song change") { CheckOnClick = true, Checked = settings.SongPeek };
-        peek.Click += (_, _) => { settings.SongPeek = peek.Checked; settings.Save(); };
-        menu.Items.Add(peek);
-        var lyrics = new Forms.ToolStripMenuItem("Lyrics (from lrclib.net)") { CheckOnClick = true, Checked = settings.Lyrics };
-        lyrics.Click += (_, _) => { settings.Lyrics = lyrics.Checked; settings.Save(); island.SettingsChanged(); };
-        menu.Items.Add(lyrics);
-        menu.Items.Add("Move to centre", null, (_, _) => { settings.OffsetX = 0; settings.Save(); island.Place(); });
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Quit", null, (_, _) => { island.Close(); app.Shutdown(); });
+                if (picker is null)
+                {
+                    picker = new AppPicker(media, settings, island.AppsChanged);
+                    picker.Closed += (_, _) => picker = null;
+                    picker.Show();
+                }
+                picker.WindowState = WindowState.Normal;
+                picker.Activate();
+            });
+            var pause = new Forms.ToolStripMenuItem("Hide right after pausing") { CheckOnClick = true, Checked = settings.HideOnPause };
+            pause.Click += (_, _) => { settings.HideOnPause = pause.Checked; settings.Save(); };
+            menu.Items.Add(pause);
+            var peek = new Forms.ToolStripMenuItem("Show title on song change") { CheckOnClick = true, Checked = settings.SongPeek };
+            peek.Click += (_, _) => { settings.SongPeek = peek.Checked; settings.Save(); };
+            menu.Items.Add(peek);
+            var lyrics = new Forms.ToolStripMenuItem("Lyrics (from lrclib.net)") { CheckOnClick = true, Checked = settings.Lyrics };
+            lyrics.Click += (_, _) => { settings.Lyrics = lyrics.Checked; settings.Save(); island.SettingsChanged(); };
+            menu.Items.Add(lyrics);
+            var monitors = new Forms.ToolStripMenuItem("Move to monitor");
+            ((Forms.ToolStripDropDownMenu)monitors.DropDown).ShowImageMargin = false;
+            menu.Items.Add(monitors);
+            menu.Opening += (_, _) =>
+            {
+                var displays = Display.All();
+                monitors.Visible = displays.Count > 1;
+                foreach (var old in monitors.DropDownItems.Cast<Forms.ToolStripItem>().ToArray()) old.Dispose();
+                if (displays.Count < 2) return;
+                var at = Forms.Cursor.Position;
+                double scale = displays.Find(d => d.Bounds.Contains(at))?.Scale ?? 1;
+                var map = new DisplayMap(displays, island.DisplayId, scale, d => { menu.Close(); island.MoveTo(d); });
+                monitors.DropDownItems.Add(new Forms.ToolStripControlHost(map) { AutoSize = false, Size = map.Size, Margin = Forms.Padding.Empty });
+            };
+            menu.Items.Add("Move to centre", null, (_, _) => { settings.OffsetX = 0; settings.Save(); island.Place(); });
+            menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add("Quit", null, (_, _) => { island.Close(); app.Shutdown(); });
+            return menu;
+        }
 
         using var bitmap = new System.Drawing.Bitmap(32, 32);
         using (var g = System.Drawing.Graphics.FromImage(bitmap))
@@ -142,8 +165,16 @@ static class Program
             using var bar = new System.Drawing.Pen(System.Drawing.Color.FromArgb(120, 220, 255), 3);
             for (int i = 0; i < 3; i++) g.DrawLine(bar, 10 + i * 6, 16 - heights[i] / 2f, 10 + i * 6, 16 + heights[i] / 2f);
         }
-        var tray = new Forms.NotifyIcon { Icon = System.Drawing.Icon.FromHandle(bitmap.GetHicon()), Text = "TunePill", ContextMenuStrip = menu, Visible = true };
-        island.MenuRequested += () => menu.Show(Forms.Cursor.Position);
+        var tray = new Forms.NotifyIcon { Icon = System.Drawing.Icon.FromHandle(bitmap.GetHicon()), Text = "TunePill", ContextMenuStrip = Build(), Visible = true };
+        Forms.ContextMenuStrip Renew()
+        {
+            var old = tray.ContextMenuStrip;
+            tray.ContextMenuStrip = Build();
+            old?.Dispose();
+            return tray.ContextMenuStrip;
+        }
+        tray.MouseDown += (_, e) => { if (e.Button == Forms.MouseButtons.Right) Renew(); };
+        island.MenuRequested += () => Renew().Show(Forms.Cursor.Position);
         app.Exit += (_, _) => tray.Dispose();
     }
 

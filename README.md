@@ -15,6 +15,7 @@ A small now-playing pill for the top of your Windows screen. It shows the cover,
 - Visualizer driven by the actual sound output, coloured to match the cover
 - Synced lyrics, seeking, and gliding text for long titles
 - Scroll over the pill to change the volume
+- [Sits on any monitor](#choose-a-monitor): drag it there or pick one from a map
 - Hides in fullscreen apps and slides away after 30 seconds of pause, or after 2 seconds with **Hide right after pausing**
 
 ## Install
@@ -26,10 +27,10 @@ Needs 64-bit Windows 10 (version 2004 or newer) or Windows 11. Download [TunePil
 | Action | Result |
 |---|---|
 | Click | Open or close the card |
-| Click anywhere else | Close the card |
+| Click anywhere else | Close the card or the menu |
 | Scroll | Volume |
-| Drag sideways | Move it (snaps to the middle) |
-| Right-click | Choose apps, settings and quit |
+| Drag | Move it, also to another monitor (snaps to the middle) |
+| Right-click | Choose apps, monitor, settings and quit |
 | Touch the top screen edge | Bring it back while paused |
 
 ### Choose apps
@@ -41,6 +42,10 @@ Right-click the pill or the tray icon and pick **Choose apps…**. Every app tha
 - **Music and video apps** are on by default. Turn off **Show new players automatically** if you would rather switch on each new one yourself.
 - **Apps without song info**, such as games or chat apps, are off by default. Switched on, they show their name and icon while they make sound.
 - **App missing?** Start it and play something. Apps you have switched on or off stay listed while they are closed.
+
+### Choose a monitor
+
+Drag the pill onto another monitor, or right-click it, open **Move to monitor** and click one on the map. TunePill remembers the monitor. While that one is disconnected, the pill waits on your main monitor.
 
 ## Privacy
 
@@ -68,6 +73,7 @@ The installer script downloads Inno Setup as a NuGet package into `obj`; nothing
 | `MediaService.cs` | Follows Windows' media sessions |
 | `SoundApps.cs` | Finds the apps that make sound |
 | `AppPicker.cs` | The window with a switch per app |
+| `Displays.cs` | Finds the monitors and draws the map to pick one |
 | `AudioSpectrum.cs` | Turns the sound output into five bars |
 | `VolumeService.cs` | Main volume |
 | `LyricsService.cs` | Finds and parses synced lyrics |
