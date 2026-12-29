@@ -38,6 +38,28 @@ static class Native
     public static void KeepOnTop(IntPtr h) =>
         SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // NOSIZE | NOMOVE | NOACTIVATE
 
+    [StructLayout(LayoutKind.Sequential)] struct RAWINPUTDEVICE { public ushort UsagePage, Usage; public uint Flags; public IntPtr Target; }
+    [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(in RAWINPUTDEVICE d, uint count, uint size);
+    [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr input, uint command, byte[] data, ref uint size, uint headerSize);
+
+    public const int WM_INPUT = 0x00FF;
+
+    /// <summary>Sends WM_INPUT to the window for the mouse anywhere on screen, or stops that. Clicks still reach their target.</summary>
+    public static void WatchMouse(IntPtr h, bool on) =>
+        RegisterRawInputDevices(new RAWINPUTDEVICE { UsagePage = 1, Usage = 2, Flags = on ? 0x100u : 0x1u, Target = on ? h : IntPtr.Zero }, // INPUTSINK : REMOVE
+            1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+
+    /// <summary>Whether a WM_INPUT message reports a left, right or middle button going down.</summary>
+    public static bool IsMousePress(IntPtr input)
+    {
+        int header = 8 + 2 * IntPtr.Size;
+        var data = new byte[128];
+        uint size = (uint)data.Length;
+        uint read = GetRawInputData(input, 0x10000003, data, ref size, (uint)header); // RID_INPUT
+        if (read == uint.MaxValue || read < header + 6 || BitConverter.ToUInt32(data, 0) != 0) return false; // 0: mouse
+        return (BitConverter.ToUInt16(data, header + 4) & 0x15) != 0;
+    }
+
     [ComImport, Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IShellItem2
     {

@@ -26,6 +26,7 @@ Needs 64-bit Windows 10 (version 2004 or newer) or Windows 11. Download [TunePil
 | Action | Result |
 |---|---|
 | Click | Open or close the card |
+| Click anywhere else | Close the card |
 | Scroll | Volume |
 | Drag sideways | Move it (snaps to the middle) |
 | Right-click | Choose apps, settings and quit |

@@ -175,7 +175,7 @@ sealed class IslandWindow : Window
             if (!_down) return;
             bool click = !_dragging;
             _pill.ReleaseMouseCapture();
-            if (click) { _open.Target = _open.Target > 0.5 ? 0 : 1; Wake(); }
+            if (click) SetOpen(_open.Target < 0.5);
             else _settings.Save();
         };
         _pill.LostMouseCapture += (_, _) =>
@@ -209,6 +209,28 @@ sealed class IslandWindow : Window
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
         Native.MakeOverlay(_handle);
+        HwndSource.FromHwnd(_handle).AddHook(OnMessage);
+    }
+
+    /// <summary>Opens or closes the card. The mouse is only watched outside the island while the card is open.</summary>
+    void SetOpen(bool open)
+    {
+        if (open != _open.Target > 0.5) Native.WatchMouse(_handle, open);
+        _open.Target = open ? 1 : 0;
+        Wake();
+    }
+
+    IntPtr OnMessage(IntPtr h, int message, IntPtr w, IntPtr l, ref bool handled)
+    {
+        // The island never has focus, so a click elsewhere is only noticed this way.
+        if (message == Native.WM_INPUT && _open.Target > 0.5 && Native.IsMousePress(l) && !CursorOnPill()) SetOpen(false);
+        return IntPtr.Zero;
+    }
+
+    bool CursorOnPill()
+    {
+        Native.GetCursorPos(out var p);
+        return _pill.InputHitTest(_pill.PointFromScreen(new Point(p.X, p.Y))) is not null;
     }
 
     /// <summary>Creates the window handle and starts watching; the island appears once something is playing.</summary>
@@ -256,7 +278,7 @@ sealed class IslandWindow : Window
         {
             _reveal.Target = show ? 1 : 0;
             if (show) { if (!IsVisible) Show(); }
-            else _open.Target = 0;
+            else SetOpen(false);
             Wake();
         }
         double peek = now < _peekUntil && _open.Target < 0.5 ? 1 : 0, volume = now < _volumeUntil ? 1 : 0;
